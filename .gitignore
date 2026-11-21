@@ -51,3 +51,6 @@ backups/
 
 # Firebase (push alerts): the owner's project files
 **/google-services.json
+
+# the owner's backup login codes, if kept next to the repo
+/finc-backupcode.txt
