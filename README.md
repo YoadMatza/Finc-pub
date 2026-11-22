@@ -7,6 +7,24 @@ Every outside service, API and key finc can use, and what each one is sent: [doc
 Ask Claude or ChatGPT about your money (MCP, read-only, off by default): [docs/mcp.md](docs/mcp.md). Alerts on the phone app: [docs/push.md](docs/push.md).
 Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
 
+## Supported banks and cards
+
+Support is limited for now. finc syncs:
+
+| Institution | Kind |
+|---|---|
+| Bank Beinleumi (FIBI) | Bank: checking, foreign currency, securities |
+| Isracard | Credit card |
+| Max | Credit card |
+
+Statement files (Excel/CSV) from these three can also be imported by hand, and a RiseUp history can be imported once.
+
+**Your bank or card is not here?** Help add it. Connectors build on
+[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers), which already knows most Israeli banks and
+card companies, so a new one is mostly mapping and tests. Open a
+[*Support a new bank or card*](https://github.com/YoadMatza/Finc-pub/issues/new?template=new_institution.yml) issue first, then see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Layout
 
 | Path | What |
