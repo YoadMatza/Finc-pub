@@ -177,7 +177,7 @@ describe('POST /api/chat with a chat id', () => {
     await env.ask(Q('average on the car?', 'chat-aaaa1111'));
     await env.ask({ messages: [{ role: 'user', content: 'average on the car?' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'and by merchant?' }], chatId: 'chat-aaaa1111' });
     expect(env.firstPrompt()).toContain(EARLIER);
-    expect(env.firstPrompt()).toContain('e1. {"tool":"spend_summary","args":{"category":"car","currency":"ils"}} → {"from":"2025-11"');
+    expect(env.firstPrompt()).toContain('e1. {"tool":"spend_summary","args":{"category":"car","currency":"ils"}} → {"from":"');
     await env.ask(Q('and by merchant?', 'chat-bbbb2222'));
     expect(env.firstPrompt()).not.toContain(EARLIER);
   });

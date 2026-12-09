@@ -30,8 +30,11 @@ export function storedBand(db: Db): BandRow[] | null {
 }
 
 /** Record today's forecast for the current month (replaces an earlier row of the same day). */
+/** The overview as of `today` (noon UTC is the same date in Israel), so a given day is judged on its own month. */
+const overviewOn = (db: Db, today: string) => hubOverview(db, undefined, 'purchase', { now: new Date(`${today}T12:00:00Z`) });
+
 export function logForecast(db: Db, today = todayLocal()): void {
-  const h = hubOverview(db);
+  const h = overviewOn(db, today);
   const f = h.forecast;
   if (!f.isCurrentMonth) return;
   db.delete(forecastLog).where(eq(forecastLog.date, today)).run();
@@ -166,7 +169,7 @@ export interface ForecastChange {
  */
 export function forecastChange(db: Db, opts: { overview?: ReturnType<typeof hubOverview>; today?: string } = {}): ForecastChange | null {
   const today = opts.today ?? todayLocal();
-  const h = opts.overview ?? hubOverview(db);
+  const h = opts.overview ?? overviewOn(db, today);
   const f = h.forecast;
   if (!f.isCurrentMonth) return null;
   const prev = db

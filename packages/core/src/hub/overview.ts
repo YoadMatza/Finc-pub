@@ -9,7 +9,6 @@ import { daysInMonth } from '../engine/cashflow.js';
 import { type MonthSummary, type View, monthSummary } from '../engine/summary.js';
 import { syncErrorKind } from '../errors.js';
 import { INSTITUTIONS } from '../institutions.js';
-import { currentMonth } from '../riseup/client.js';
 import { type TxnListItem, listTransactions } from './transactions.js';
 import { effectiveGroupTargets } from './targets.js';
 import { type BandRow, type Forecast, forecastMonth } from '../engine/forecast.js';
@@ -146,7 +145,7 @@ function median(xs: number[]): number {
 export function hubOverview(db: Db, monthArg?: string, view: View = 'purchase', opts: { now?: Date } = {}): HubOverview {
   const now = opts.now ?? new Date();
   const today = todayLocal(now);
-  const month = monthArg ?? currentMonth();
+  const month = monthArg ?? today.slice(0, 7);
   const isCurrentMonth = month === today.slice(0, 7);
   const s = monthSummary(db, month, view);
   const c = db.$client;

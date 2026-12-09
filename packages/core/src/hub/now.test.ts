@@ -129,10 +129,10 @@ describe('the Now income split and explain (hub/now.ts)', () => {
     expect(h.spread.projectedAll!.end).toBe(2292000 - f.variable.remaining);
     expect(h.projected.end).toBe(f.projected.end);
     // the accuracy log keeps the projection on all income
-    // (logForecast reads the real clock; only check when it runs in November 2026)
     logForecast(db, '2026-11-10');
     const logged = q<{ projected_end: number } | undefined>(`select projected_end from forecast_log where date = '2026-11-10'`);
-    if (logged) expect(logged.projected_end).toBe(hubOverview(db).spread.projectedAll?.end ?? hubOverview(db).forecast.projected.end);
+    const asOfLog = hubOverview(db, undefined, 'purchase', { now: new Date('2026-11-10T12:00:00Z') });
+    expect(logged?.projected_end).toBe(asOfLog.spread.projectedAll?.end ?? asOfLog.forecast.projected.end);
   });
 
   it('the weekly summary and the chat tool state the large-extra rule (only while the real clock is in 2026-11)', async () => {
