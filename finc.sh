@@ -26,6 +26,35 @@ if [ "$restore" = 1 ] || { [ -z "${FINC_HOST:-}" ] && [ "$#" -gt 0 ] && [ "$1" !
   fi
 fi
 
+# `sync ... --show-browser` needs a window on this screen, which the container cannot open, and the worker owns the
+# database and browser profiles while it runs. So: stop the worker, run the sync here, start the worker again and
+# unlock its vault (a restart locks it). Used when a bank's bot check needs a person (Max, Isracard).
+show_browser=0
+for a in "$@"; do [ "$a" = "--show-browser" ] && show_browser=1; done
+if [ "$in_container" = 1 ] && [ "$1" = "sync" ] && [ "$show_browser" = 1 ]; then
+  if [ ! -f "$cli" ]; then
+    echo 'finc is not built yet. Run: pnpm -r build' >&2
+    exit 1
+  fi
+  compose="$root/docker-compose.yml"
+  echo 'A visible browser cannot open inside the container: stopping the worker for this run.' >&2
+  docker compose -f "$compose" stop worker
+  trap 'true' INT  # Ctrl+C stops the sync, not this script: the worker must start again
+  FINC_HOST=1 FINC_DATA_DIR="${FINC_DATA_DIR:-$root/data}" node "$cli" "$@"
+  code=$?
+  trap - INT
+  echo 'Starting the worker again.' >&2
+  since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  docker compose -f "$compose" start worker
+  for _ in $(seq 1 30); do
+    docker logs --since "$since" finc-worker 2>&1 | grep -q 'finc worker started' && break
+    sleep 2
+  done
+  echo 'The restart locked the vault: unlock it.' >&2
+  docker compose -f "$compose" exec -it worker node apps/worker/dist/cli.js unlock
+  exit "$code"
+fi
+
 if [ "$in_container" = 1 ]; then
   # -it only with a terminal (prompts for passwords need one); -T when piped or run from a script
   if [ -t 0 ] && [ -t 1 ]; then tty=(-it); else tty=(-T); fi

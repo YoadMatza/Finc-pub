@@ -56,7 +56,7 @@ export function syncRoute(opts: { showBrowser: boolean }, workerRunning: boolean
     return {
       route: 'refuse',
       message:
-        '--show-browser cannot run while the worker is running: it owns the database and the browser profile. Stop it (docker compose stop worker), then run this on the PC with FINC_HOST=1 so a window can open; start the worker again afterwards (docker compose start worker).',
+        '--show-browser cannot run while the worker is running: it owns the database and the browser profile. Run it through the launcher on the PC (.\finc sync <bank> --show-browser, or ./finc.sh), which does this for you; by hand: docker compose stop worker, run it on the PC with FINC_HOST=1 so a window can open, then docker compose start worker.',
     };
   }
   return { route: 'delegate' };

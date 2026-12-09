@@ -22,6 +22,38 @@ if ($isRestore -or (-not $env:FINC_HOST -and $args.Count -gt 0 -and $hostOnly -n
     $inContainer = $true
   }
 }
+# `sync ... --show-browser` needs a window on this screen, which the container cannot open, and the worker owns the
+# database and browser profiles while it runs. So: stop the worker, run the sync here, start the worker again and
+# unlock its vault (a restart locks it). Used when a bank's bot check needs a person (Max, Isracard).
+if ($inContainer -and $args[0] -eq 'sync' -and $args -contains '--show-browser') {
+  if (-not (Test-Path $cli)) {
+    Write-Error 'finc is not built yet. Run: pnpm -r build'
+    exit 1
+  }
+  $compose = Join-Path $PSScriptRoot 'docker-compose.yml'
+  Write-Host 'A visible browser cannot open inside the container: stopping the worker for this run.' -ForegroundColor Yellow
+  & docker compose -f $compose stop worker
+  $code = 1
+  try {
+    $env:FINC_HOST = '1'
+    if (-not $env:FINC_DATA_DIR) { $env:FINC_DATA_DIR = Join-Path $PSScriptRoot 'data' }
+    & node $cli @args
+    $code = $LASTEXITCODE
+  } finally {
+    Remove-Item Env:FINC_HOST -ErrorAction SilentlyContinue
+    Write-Host 'Starting the worker again.' -ForegroundColor Yellow
+    $since = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    & docker compose -f $compose start worker
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+      if ((& docker logs --since $since finc-worker 2>&1 | Out-String) -match 'finc worker started') { break }
+      Start-Sleep -Seconds 2
+    }
+  }
+  Write-Host 'The restart locked the vault: unlock it.' -ForegroundColor Yellow
+  & docker compose -f $compose exec -it worker node apps/worker/dist/cli.js unlock
+  exit $code
+}
 if ($inContainer) {
   # FINC_HOST_DATA_DIR: where the container's /data is on this PC, for commands that print a path to a file they wrote
   # `mcp` (not `mcp token`) is an AI app's MCP server: JSON-RPC on stdin/stdout, so no TTY (-T)

@@ -507,6 +507,11 @@ the host with the host's Node (and the Chromium `pnpm install` downloaded) again
 to the DB. It opens the vault, so stop the worker first (`docker compose stop worker`); finc refuses it otherwise. It
 uses its own browser profiles in `data/browser-profiles`, not the scraper container's.
 
+**When a bank's bot check blocks the scheduled sync** (Max since December 2026, Isracard at times), the sync fails
+as *blocked* and says so. Run `.\finc sync max --show-browser` (`./finc.sh` on Linux): the launcher stops the worker,
+opens a visible browser here, waits up to 5 minutes for you to solve the CAPTCHA, logs in with the saved credentials,
+saves the data, then starts the worker again and asks for the vault password, since the restart locks it.
+
 **Moving to the Raspberry Pi:** install Docker, copy the repository, the whole `data/` folder (vault, DB,
 `apk/`) and `secrets/caddy.env`, forward the router port to the Pi instead of the PC, run `docker compose up -d --build` (the first build compiles
 Caddy and installs Chromium for arm64 in the scraper image, allow 10–20 minutes), then `./finc.sh unlock`. Docker starts at boot there, so finc is

@@ -211,6 +211,7 @@ export function localScraper(seams: { launchBrowser?: (opts: LaunchOptions) => P
         patchBeinleumiFetch(scraper, job.institutionId, job.explore);
       }
       if (scraperId === 'isracard') patchIsracardLogin(scraper, job.institutionId, job.showBrowser);
+      if (scraperId === 'max') patchMaxLogin(scraper, job.institutionId, job.showBrowser);
 
       // The three institutions we use take plain credentials. If a scraper ever asks for an
       // OTP retriever we pass ours; for the rest, a headful run lets you type the code in the window.
@@ -963,7 +964,7 @@ function patchIsracardLogin(scraper: object, institutionId: string, headful: boo
       if (!/automation|block/i.test(msg)) throw e;
       const page = s.page;
       if (!headful || !page) {
-        return { success: false, errorType: 'AUTOMATION_BLOCKED', errorMessage: 'Isracard blocked the automated login; run `finc spike isracard` and log in yourself in the window' };
+        return { success: false, errorType: 'AUTOMATION_BLOCKED', errorMessage: 'Isracard blocked the automated login; run `finc sync isracard --show-browser` on the PC and log in yourself in the window' };
       }
       log.warn({ institution: institutionId }, 'Isracard blocked the automated login. LOG IN YOURSELF in the browser window (password login); I will continue once you are in. Up to 5 minutes.');
       const deadline = Date.now() + 300_000;
@@ -980,6 +981,71 @@ function patchIsracardLogin(scraper: object, institutionId: string, headful: boo
       await wait(2000);
       return { success: true };
     }
+  };
+}
+
+const MAX_LOGIN_URL = /max\.co\.il\/login/i;
+const MAX_BLOCKED: { success: false; errorType: string; errorMessage: string } = {
+  success: false,
+  errorType: 'AUTOMATION_BLOCKED',
+  errorMessage: 'Max blocked the automated login with a bot check (CAPTCHA); run `finc sync max --show-browser` on the PC and solve it in the window',
+};
+
+/** Max's bot-protection page ("Anomaly detected … made us think that you are a bot", with a CAPTCHA). */
+export function isMaxBotPage(url: string, text: string): boolean {
+  return /perfdrive\.com|shieldsquare/i.test(url) || /think that you are a bot|anomaly detected/i.test(text);
+}
+
+async function maxBotPageShown(page: Page): Promise<boolean> {
+  const text = (await page.evaluate("document.body ? document.body.innerText : ''").catch(() => '')) as string;
+  return isMaxBotPage(page.url(), text);
+}
+
+/**
+ * Max: since 2026-12-07 Max's bot protection answers the headless login with an "Anomaly detected" page and a
+ * CAPTCHA, from any IP; a person in a visible window passes it (2026-12-08 `finc spike max`: LOGIN_SUCCESS). So:
+ *  - visible window: when the login page shows the bot check, wait up to 5 minutes for the person to solve it,
+ *    then let the scraper log in with the saved credentials as usual;
+ *  - headless (or not solved in time): fail with AUTOMATION_BLOCKED, whose message says how to run it by hand.
+ */
+function patchMaxLogin(scraper: object, institutionId: string, headful: boolean): void {
+  const s = scraper as {
+    page?: Page;
+    navigateTo?: (url: string, ...rest: unknown[]) => Promise<void>;
+    login?: (c: unknown) => Promise<{ success: boolean; errorType?: string; errorMessage?: string }>;
+  };
+  const origNav = s.navigateTo?.bind(scraper);
+  const origLogin = s.login?.bind(scraper);
+  if (!origNav || !origLogin) return;
+
+  s.navigateTo = async (url: string, ...rest: unknown[]) => {
+    try {
+      await origNav(url, ...rest);
+    } catch (e) {
+      // the bot page can come with an error status, which navigateTo treats as a failed navigation
+      if (!headful || !s.page || !MAX_LOGIN_URL.test(url) || !(await maxBotPageShown(s.page))) throw e;
+    }
+    const page = s.page;
+    if (!headful || !page || !MAX_LOGIN_URL.test(url) || !(await maxBotPageShown(page))) return;
+    log.warn({ institution: institutionId }, 'Max is showing its bot check. SOLVE THE CAPTCHA in the browser window; I will log in once it is gone. Up to 5 minutes.');
+    const deadline = Date.now() + 300_000;
+    while (Date.now() < deadline && (await maxBotPageShown(page))) await wait(1500);
+    if (await maxBotPageShown(page)) throw new Error('Max bot check not solved within 5 minutes');
+    log.info({ institution: institutionId }, 'bot check passed; logging in');
+    await wait(2000);
+    if (!MAX_LOGIN_URL.test(page.url())) await page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+  };
+
+  s.login = async (creds: unknown) => {
+    let r: Awaited<ReturnType<typeof origLogin>>;
+    try {
+      r = await origLogin(creds);
+    } catch (e) {
+      if (s.page && (await maxBotPageShown(s.page))) return MAX_BLOCKED;
+      throw e;
+    }
+    if (!r.success && s.page && (await maxBotPageShown(s.page))) return MAX_BLOCKED;
+    return r;
   };
 }
 
