@@ -42,9 +42,9 @@ export function Transactions() {
   const [showFilters, setShowFilters] = useState(false);
   const [mode, setModeState] = useState<Mode>(() => {
     try {
-      return localStorage.getItem('finc.txnMode') === 'date' ? 'date' : 'kind';
+      return localStorage.getItem('finc.txnMode') === 'kind' ? 'kind' : 'date';
     } catch {
-      return 'kind';
+      return 'date';
     }
   });
   const setMode = (m: Mode) => {
@@ -118,46 +118,53 @@ export function Transactions() {
           </span>
         </header>
       ) : (
-        <header className="flex flex-col gap-2">
+        <header className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             {month ? <MonthNav month={month} onChange={(m) => set('month', m)} /> : <span className="font-semibold">{scopeLabel}</span>}
-            <button className={`btn btn-sm ${showSearch ? 'btn-primary' : ''}`} onClick={() => { setShowSearch((v) => !v); if (showSearch) setSearch(''); }} title={t('search')} aria-label={t('search')}>
-              ⌕
+            <button className={`icon-btn ${showSearch ? 'text-accent' : ''}`} onClick={() => { setShowSearch((v) => !v); if (showSearch) setSearch(''); }} title={t('search')} aria-label={t('search')}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" className="h-5 w-5" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
             </button>
           </div>
-          {showSearch ? (
-            <input className="input w-full" placeholder={t('search')} value={search} onChange={(e) => setSearch(e.target.value)} autoFocus />
-          ) : (
-            <div className="flex items-center justify-between gap-2 text-sm">
+          {showSearch && <input className="input w-full" placeholder={t('search')} value={search} onChange={(e) => setSearch(e.target.value)} autoFocus />}
+          {list.data && !scoped && !showSearch && (
+            <div className="px-1">
+              <div className="text-sm text-muted">{isCurrent ? t('tx_spent_month') : t('tx_spent_total')}</div>
+              <div className="flex items-baseline gap-3 flex-wrap">
+                <span className="num text-[34px] font-semibold tracking-tight leading-tight">{money(outSoFar, { decimals: 0 })}</span>
+                {inSoFar > 0 && <span className="text-sm text-pos num">{t('tx_income', { x: `+${money(inSoFar, { decimals: 0 })}` })}</span>}
+              </div>
+            </div>
+          )}
+          {!showSearch && (
+            <div className="flex items-center gap-2">
               {scoped ? (
                 <Chip on onClick={clearScope}>
                   {scopeLabel} ✕
                 </Chip>
               ) : (
-                <div className="flex gap-4">
-                  {(['kind', 'date'] as Mode[]).map((m) => (
-                    <button key={m} className={`pb-0.5 border-b-2 ${mode === m ? 'border-accent text-text' : 'border-transparent text-muted'}`} onClick={() => setMode(m)}>
+                <div className="seg flex-1 md:flex-none md:w-72">
+                  {(['date', 'kind'] as Mode[]).map((m) => (
+                    <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
                       {m === 'kind' ? t('by_kind') : t('by_date')}
                     </button>
                   ))}
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                {!byKind && !scoped && (
-                  <button className="btn btn-sm" onClick={() => setShowFilters(true)}>
-                    {t('filter')}
-                  </button>
-                )}
-                <button className="text-muted hover:text-text" onClick={() => set('tab', 'review')}>
-                  {t('review_inbox')} {reviewCount > 0 && <span className="chip chip-on num text-[10px]">{reviewCount}</span>} ›
+              {!byKind && !scoped && (
+                <button className="btn h-[42px]" onClick={() => setShowFilters(true)}>
+                  {t('filter')}
                 </button>
-              </div>
+              )}
             </div>
           )}
-          {list.data && !scoped && (
-            <div className="text-sm text-muted">
-              {isCurrent ? t('out_so_far', { x: money(outSoFar, { decimals: 0 }) }) : t('out_total', { x: money(outSoFar, { decimals: 0 }) })} · {t('in_so_far', { x: money(inSoFar, { decimals: 0 }) })}
-            </div>
+          {reviewCount > 0 && !showSearch && (
+            <button className="w-full flex items-center justify-between rounded-xl bg-surface px-4 py-3 text-sm" onClick={() => set('tab', 'review')}>
+              <span className="flex items-center gap-2">
+                <span className="new-dot" />
+                {t('now_review', { n: reviewCount })}
+              </span>
+              <span className="text-muted rtl:rotate-180">›</span>
+            </button>
           )}
         </header>
       )}
@@ -190,10 +197,16 @@ export function Transactions() {
           ) : byKind ? (
             <TxnSections items={list.data.items} today={today} onOpen={(x) => set('open', String(x.id))} />
           ) : (
-            <Card {...(scoped ? { title: `${scopeLabel} · ${t('rows', { n: list.data.total })}`, action: <Amount value={list.data.netSum} sign="auto" className="text-base font-semibold" /> } : {})}>
+            <div className="flex flex-col">
+              {scoped && (
+                <div className="flex items-center justify-between px-1 pb-1">
+                  <span className="text-sm text-muted">{`${scopeLabel} · ${t('rows', { n: list.data.total })}`}</span>
+                  <Amount value={list.data.netSum} sign="auto" className="text-base font-semibold" />
+                </div>
+              )}
               <TxnByDate items={list.data.items} today={today} locale={locale} onOpen={(x) => set('open', String(x.id))} />
               {list.data.total > list.data.items.length && <Empty>{t('rows', { n: list.data.items.length })} / {list.data.total}</Empty>}
-            </Card>
+            </div>
           )}
         </>
       ) : (

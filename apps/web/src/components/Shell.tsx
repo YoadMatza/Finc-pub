@@ -110,7 +110,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-20 bg-bg/90 backdrop-blur flex items-center gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 max-w-6xl w-full mx-auto">
           <span className="md:hidden font-bold text-xl tracking-tight">finc</span>
-          <span className="text-xs text-muted ms-1 truncate">
+          <span className={`text-xs text-muted ms-1 truncate ${broken ? 'hidden md:inline' : ''}`}>
             {health.data?.syncRunning ? <span className="text-accent">{t('sync_running')}</span> : newest ? t('shell_updated', { when: relTime(newest, locale) }) : null}
           </span>
           {broken && (

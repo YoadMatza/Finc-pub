@@ -73,7 +73,7 @@ export function TxnList({ items, onOpen, showDate = true, today }: { items: Txn[
           <div key={x.id} className={`flex items-center gap-3 py-2.5 px-1 row-link rounded-md ${pending || future ? 'opacity-60' : ''}`} onClick={() => open(x)}>
             {showDate && <span className="num text-xs text-muted w-10 shrink-0">{shortDate(x.date)}</span>}
             <div className="flex-1 min-w-0">
-              <div className={`truncate ${cancelled ? 'struck' : ''}`} title={x.descriptionRaw} dir="auto">
+              <div className={`truncate text-[15px] ${cancelled ? 'struck' : ''}`} title={x.descriptionRaw} dir="auto">
                 {!x.categoryKey && x.amount < 0 && !x.excluded && (
                   <span className="text-warn me-1" title={t('uncategorised')}>
                     •
@@ -100,7 +100,7 @@ export function TxnList({ items, onOpen, showDate = true, today }: { items: Txn[
               )}
             </div>
             <div className="text-end shrink-0">
-              <Amount value={x.netAmount !== x.amount ? x.netAmount : x.amount} tone={x.amount > 0 ? 'pos' : cancelled ? 'muted' : 'neutral'} sign={x.amount > 0 ? 'always' : 'never'} className={`text-base ${cancelled ? 'struck' : ''}`} />
+              <Amount value={x.netAmount !== x.amount ? x.netAmount : x.amount} tone={x.amount > 0 ? 'pos' : cancelled ? 'muted' : 'neutral'} sign={x.amount > 0 ? 'always' : 'never'} className={`text-base font-medium ${cancelled ? 'struck' : ''}`} />
               {x.netAmount !== x.amount && !cancelled && (
                 <div className="num text-[11px] text-muted struck">
                   <Amount value={x.amount} tone="muted" />
@@ -259,25 +259,33 @@ export function TxnByDate({ items, today, locale, onOpen }: { items: Txn[]; toda
   const fmt = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' });
   const dayTotal = (xs: Txn[]) => xs.filter((x) => x.status === 'completed' && x.amount < 0 && !x.excluded).reduce((a, x) => a + x.netAmount, 0);
   const Header = ({ label, total }: { label: string; total: number }) => (
-    <div className="flex items-center justify-between pt-3 pb-1 px-1 text-xs text-muted">
-      <span>{label}</span>
-      {total !== 0 && <Amount value={total} tone="muted" decimals={0} className="text-xs" />}
+    <div className="flex items-center justify-between pt-4 pb-1.5 px-2 text-sm">
+      <span className="font-semibold text-text/90">{label}</span>
+      {total !== 0 && <Amount value={total} tone="muted" decimals={0} className="text-sm" />}
     </div>
   );
+  const todayIso = today;
+  const yesterdayIso = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const dayName = (d: string) => (d === todayIso ? t('tx_today') : d === yesterdayIso ? t('tx_yesterday') : fmt.format(new Date(`${d}T00:00:00`)));
+  // newest first; charges dated later this month (installments, standing orders) go last, dimmed
   return (
     <div className="flex flex-col">
-      {future.length > 0 && (
-        <div className="opacity-80">
-          <Header label={t('later_this_month')} total={0} />
-          <TxnList items={future} showDate today={today} {...(onOpen ? { onOpen } : {})} />
-        </div>
-      )}
       {[...days.entries()].map(([d, xs]) => (
-        <div key={d}>
-          <Header label={fmt.format(new Date(`${d}T00:00:00`))} total={dayTotal(xs)} />
-          <TxnList items={xs} showDate={false} today={today} {...(onOpen ? { onOpen } : {})} />
-        </div>
+        <section key={d}>
+          <Header label={dayName(d)} total={dayTotal(xs)} />
+          <div className="card px-3">
+            <TxnList items={xs} showDate={false} today={today} {...(onOpen ? { onOpen } : {})} />
+          </div>
+        </section>
       ))}
+      {future.length > 0 && (
+        <section className="opacity-80">
+          <Header label={t('later_this_month')} total={0} />
+          <div className="card px-3">
+            <TxnList items={future} showDate today={today} {...(onOpen ? { onOpen } : {})} />
+          </div>
+        </section>
+      )}
     </div>
   );
 }
