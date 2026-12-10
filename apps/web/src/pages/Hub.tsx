@@ -13,7 +13,7 @@ import { dayLabel, money, relTime, shortDate } from '../format';
 import { type Key, useI18n } from '../i18n';
 import { errorText } from '../limits';
 import { type WeeklyLine, weeklyLine } from '../nowCard';
-import type { Health, HubOverview, Insight } from '../types';
+import type { Health, HubOverview, Insight, ReviewInbox } from '../types';
 
 const todayMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
 
@@ -36,6 +36,9 @@ export function Hub() {
   // P2-02: a manual sync away from home can be capped; the refusal says when it works again
   const [syncErr, setSyncErr] = useState<string | null>(null);
   const sync = useMutation({ mutationFn: () => api.post('/api/sync', {}), onMutate: () => setSyncErr(null), onError: (e) => setSyncErr(errorText(e, 'sync', t, locale)), onSettled: () => qc.invalidateQueries({ queryKey: ['health'] }) });
+  const [how, setHow] = useState(false);
+  const review = useQuery({ queryKey: ['review'], queryFn: () => api.get<ReviewInbox>('/api/review'), staleTime: 60_000 });
+  const reviewCount = review.data ? review.data.counts.suggestedLinks + review.data.counts.uncategorised + review.data.counts.candidates + review.data.counts.overdue : 0;
   const [more, setMore] = useState(() => {
     try {
       return localStorage.getItem('finc.hubMore') === '1';
@@ -88,12 +91,13 @@ export function Hub() {
   };
   const goTx = (params: Record<string, string | number | undefined>) => nav(`/transactions${qs({ month, view, ...params })}`);
   const incomeExpected = s.income.sum + s.expectedIncomeRemaining;
-  const lastOk = health.data?.connections.filter((c) => c.lastOkAt).map((c) => c.lastOkAt!).sort().at(-1) ?? null;
   const groupLabel = (g: string) => (t(`group_${g}` as Key) === `group_${g}` ? g : t(`group_${g}` as Key));
   const fixedLine = h.breakdown.find((g) => g.group === 'fixed');
   const instLine = h.breakdown.find((g) => g.group === 'installments');
   const savingsLine = h.breakdown.find((g) => g.group === 'savings');
   const variableLines = h.breakdown.filter((g) => !['fixed', 'installments', 'savings'].includes(g.group) && (g.spent !== 0 || g.basis === 'targets'));
+  // what was actually bought: up to today, without later payments of an older installment purchase
+  const latest = h.recent.filter((x) => x.date <= h.today && !(x.installment && x.installment.n > 1)).slice(0, 6);
   const notCounted = s.excluded.settlements.count + s.excluded.transfers.count + s.excluded.refunds.count + s.excluded.other.count;
 
   return (
@@ -107,23 +111,6 @@ export function Hub() {
           <Chip on={view === 'billing'} onClick={() => setSp((x) => ((x.set('view', 'billing'), x)), { replace: true })}>
             {t('view_billing')}
           </Chip>
-          <span className="text-xs text-muted hidden md:inline">
-            {t('last_sync')}: {lastOk ? relTime(lastOk, locale) : t('never')}
-          </span>
-          {health.data?.connections
-            .filter((c) => c.enabled || c.lastOkAt)
-            .map((c) => {
-              const err = c.lastError && (!c.lastOkAt || (c.lastErrorAt ?? '') > c.lastOkAt);
-              if (!err) return null;
-              return (
-                <Chip key={c.institutionId} tone="warn" onClick={() => nav('/accounts')}>
-                  {c.displayName.replace(/\s*\(.*\)/, '')} ⚠
-                </Chip>
-              );
-            })}
-          <button className="btn btn-sm" onClick={() => nav('/chat')} title={t('nav_chat')} aria-label={t('nav_chat')}>
-            <Icon name="chat" className="h-4 w-4" />
-          </button>
           {health.data?.vault === 'unlocked' && (
             <button className="btn btn-sm hidden md:inline-flex" disabled={health.data.syncRunning || sync.isPending} onClick={() => sync.mutate()}>
               {health.data.syncRunning ? t('sync_running') : t('sync_now')}
@@ -133,32 +120,33 @@ export function Hub() {
         {syncErr && <div className="w-full text-xs text-neg md:text-end">{syncErr}</div>}
       </header>
 
-      {/* --- the one number: cash in minus committed, savings and what is already spent */}
-      <Card>
+      {/* --- the one number, on the background (research: hero without a card), then income against spending */}
+      <section className="px-1">
         <button className="text-start w-full" onClick={() => goTx({ bucket: 'variable' })}>
-          <div className="text-xs text-muted uppercase tracking-wide">{!f.isCurrentMonth ? t('net') : h.limit ? t('hero_left_after_bills') : t('hero_left')}</div>
-          <div className="mt-1 flex items-baseline gap-3 flex-wrap">
+          <div className="text-sm text-muted">{!f.isCurrentMonth ? t('net') : h.limit ? t('hero_left_after_bills') : t('hero_left')}</div>
+          <div className="mt-1">
             {!f.isCurrentMonth ? (
-              <Amount value={s.net} tone={s.net >= 0 ? 'pos' : 'neg'} sign="auto" className="text-4xl font-bold" decimals={0} />
+              <Amount value={s.net} tone={s.net >= 0 ? 'pos' : 'neg'} sign="auto" className="hero-num" decimals={0} />
             ) : f.state === 'short' ? (
-              <span className="text-4xl font-bold text-neg num">−{money(-f.left, { decimals: 0 })}</span>
+              <span className="hero-num text-neg num">−{money(-f.left, { decimals: 0 })}</span>
             ) : (
-              <Amount value={f.left} tone={f.state === 'comfortable' ? 'pos' : 'neutral'} className="text-4xl font-bold" decimals={0} />
+              <Amount value={f.left} tone="neutral" className="hero-num" decimals={0} />
             )}
           </div>
+          {f.isCurrentMonth && f.daysLeft > 0 && f.left > 0 && (
+            <div className="text-sm text-text/80 mt-1.5">{t('now_days_left', { n: f.daysLeft, x: money(Math.floor(f.left / f.daysLeft), { decimals: 0 }) })}</div>
+          )}
         </button>
-        {/* what the headline rests on: regular | extra, received vs expected, without the extra, a typical month */}
-        {f.isCurrentMonth && <NowSplit h={h} headline={f.left} />}
-        <button className="text-start w-full" onClick={() => goTx({ bucket: 'variable' })}>
-          {f.isCurrentMonth && <IncomeBar f={f} />}
-          <div className="text-sm text-muted mt-2">
-            {!f.isCurrentMonth
-              ? t('in_out', { i: money(s.income.sum, { decimals: 0 }), o: money(-(s.expense.sum + s.installments.sum + s.savings.sum), { decimals: 0 }) })
-              : weeklyText(weeklyLine(f, h.spread))}
-          </div>
-        </button>
+        {f.isCurrentMonth ? <IncomeVsSpent f={f} /> : <div className="text-sm text-muted mt-2">{t('in_out', { i: money(s.income.sum, { decimals: 0 }), o: money(-(s.expense.sum + s.installments.sum + s.savings.sum), { decimals: 0 }) })}</div>}
         {f.isCurrentMonth && (
-          <div className="mt-3 pt-3 border-t border-border text-sm text-muted flex flex-col gap-1">
+          <button className="text-sm text-accent mt-3" onClick={() => setHow((x) => !x)} aria-expanded={how}>
+            {how ? t('now_how_hide') : t('now_how')}
+          </button>
+        )}
+        {f.isCurrentMonth && how && (
+          <div className="card p-4 mt-2 text-sm text-muted flex flex-col gap-1.5">
+            <NowSplit h={h} headline={f.left} />
+            <span>{weeklyText(weeklyLine(f, h.spread))}</span>
             <span>{f.early ? t('too_early') : t('projection_band', { p: signed(f.projected.end), lo: signed(f.projected.lo), hi: signed(f.projected.hi) })}</span>
             <SpreadNote h={h} />
             {h.change && <ChangeLine c={h.change} />}
@@ -173,6 +161,24 @@ export function Hub() {
               </span>
             )}
           </div>
+        )}
+      </section>
+
+      {/* --- what the owner reads first: the latest expenses and their amounts */}
+      <Card
+        title={t('recent')}
+        action={
+          <button className="text-sm text-accent" onClick={() => goTx({})}>
+            {t('all_transactions')}
+          </button>
+        }
+      >
+        <TxnList items={latest} />
+        {reviewCount > 0 && (
+          <button className="mt-2 w-full flex items-center justify-between rounded-xl bg-surface-2 px-4 py-2.5 text-sm" onClick={() => nav('/transactions?tab=review')}>
+            <span>{t('now_review', { n: reviewCount })}</span>
+            <span className="text-muted rtl:rotate-180">›</span>
+          </button>
         )}
       </Card>
 
@@ -267,16 +273,6 @@ export function Hub() {
           )}
         </Card>
 
-        <Card
-          title={t('recent')}
-          action={
-            <button className="btn btn-sm" onClick={() => goTx({})}>
-              {t('all_transactions')}
-            </button>
-          }
-        >
-          <TxnList items={h.recent} />
-        </Card>
       </div>
     </div>
   );
@@ -309,23 +305,36 @@ function ChangeLine({ c }: { c: NonNullable<HubOverview['change']> }) {
   );
 }
 
-function IncomeBar({ f }: { f: HubOverview['forecast'] }) {
+/**
+ * Income against spending as one bar: spent so far (solid), still expected this month (striped), and what is left
+ * (the track). Three figures under it add up to the big number: income − spent − still expected = left.
+ */
+function IncomeVsSpent({ f }: { f: HubOverview['forecast'] }) {
   const { t } = useI18n();
-  const total = Math.max(f.income.total, f.committed.total + f.savings.total + f.variableSpent, 1);
+  const expected = f.committed.fixedExpected + f.committed.installmentsExpected + f.savings.planned;
+  const spent = f.committed.total + f.savings.total + f.variableSpent - expected;
+  const total = Math.max(f.income.total, spent + expected, 1);
   const pct = (v: number) => `${Math.max(0, Math.min(100, (v / total) * 100))}%`;
-  const over = f.left < 0 ? -f.left : 0;
+  const over = f.left < 0;
   return (
-    <div className="mt-3">
-      <div className="bar flex overflow-hidden">
-        <div className="bg-muted/70" style={{ width: pct(f.committed.total) }} title={t('legend_committed')} />
-        <div className="bg-accent/60" style={{ width: pct(f.savings.total) }} title={t('savings')} />
-        <div className={over ? 'bg-neg' : 'bg-accent'} style={{ width: pct(f.variableSpent) }} title={t('variable')} />
+    <div className="mt-4">
+      <div className={`h-2.5 rounded-full overflow-hidden flex ${over ? 'bg-neg/30' : 'bg-accent/25'}`}>
+        <div className={over ? 'bg-neg' : 'bg-text'} style={{ width: pct(spent) }} />
+        <div style={{ width: pct(expected), background: 'repeating-linear-gradient(135deg, var(--color-muted) 0 3px, #4b5263 3px 6px)' }} />
       </div>
-      <div className="flex flex-wrap gap-x-3 text-[11px] text-muted mt-1">
-        <span>■ {t('legend_committed')} {money(f.committed.total, { decimals: 0 })}</span>
-        {f.savings.total > 0 && <span>■ {t('savings')} {money(f.savings.total, { decimals: 0 })}</span>}
-        <span>■ {t('variable')} {money(f.variableSpent, { decimals: 0 })}</span>
-        <span className={over ? 'text-neg' : 'text-pos'}>■ {over ? t('legend_over') : t('legend_left')} {money(over || f.left, { decimals: 0 })}</span>
+      <div className="grid grid-cols-3 gap-2 mt-3">
+        <div>
+          <div className="text-xs text-muted">{t('income')}</div>
+          <Amount value={f.income.total} tone="pos" sign="always" decimals={0} className="font-semibold" />
+        </div>
+        <div>
+          <div className="text-xs text-muted flex items-center gap-1.5"><span className={`h-2 w-2 rounded-sm ${over ? 'bg-neg' : 'bg-text'}`} />{t('now_spent')}</div>
+          <Amount value={-spent} tone="neutral" sign="auto" decimals={0} className="font-semibold" />
+        </div>
+        <div>
+          <div className="text-xs text-muted flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm" style={{ background: 'repeating-linear-gradient(135deg, var(--color-muted) 0 2px, #4b5263 2px 4px)' }} />{t('now_expected')}</div>
+          <Amount value={-expected} tone="muted" sign="auto" decimals={0} className="font-semibold" />
+        </div>
       </div>
     </div>
   );

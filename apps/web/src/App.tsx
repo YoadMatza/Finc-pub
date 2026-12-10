@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { api, getServer, loadBrowserDevice, onLocked, onUnauthorized, saveBrowserDevice, setServer } from './api';
+import { SubTabs } from './components/SubTabs';
 import { Shell } from './components/Shell';
 import { Spinner } from './components/ui';
 import { VaultBanner } from './components/VaultBanner';
@@ -231,10 +232,10 @@ function Authed({ onUnpair, onRevoked }: { onUnpair: () => void; onRevoked: () =
       <Routes>
         <Route path="/" element={<Hub />} />
         <Route path="/transactions" element={<Transactions />} />
-        <Route path="/recurring" element={<Recurring />} />
-        <Route path="/categories" element={<Categories />} />
-        <Route path="/trends" element={<Trends />} />
-        <Route path="/events" element={<Events />} />
+        <Route path="/recurring" element={<><SubTabs group="budget" /><Recurring /></>} />
+        <Route path="/categories" element={<><SubTabs group="budget" /><Categories /></>} />
+        <Route path="/trends" element={<><SubTabs group="trends" /><Trends /></>} />
+        <Route path="/events" element={<><SubTabs group="trends" /><Events /></>} />
         <Route path="/chat" element={<Chat />} />
         <Route path="/alerts" element={<Alerts />} />
         <Route path="/accounts" element={<Accounts />} />
