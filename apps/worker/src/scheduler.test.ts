@@ -1,7 +1,7 @@
 import { type Db, ensureAccount, openDb, startRun, type Vault } from '@finc/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ScrapeRunResult } from './connectors/scrape.js';
-import { configFromEnv, intFromEnv, parseSyncTimes, Scheduler, type SchedulerDeps, syncTargets } from './scheduler.js';
+import { configFromEnv, intFromEnv, parseSyncTimes, pullRiseup, Scheduler, type SchedulerDeps, syncTargets } from './scheduler.js';
 
 const cfg = { times: ['06:00'], jitterMinutes: 0, timezone: 'UTC', monthsBack: 3, backupTime: '03:40' };
 const vault = { locked: false, has: () => true, get: () => ({ kind: 'scraper', fields: { username: 'u', password: 'p' }, updatedAt: '' }) } as unknown as Vault;
@@ -237,5 +237,66 @@ describe('scheduler: the holding rules follow a successful sync', () => {
       throw new Error('boom');
     };
     await expect(s.syncNow(['max'], 'scheduled')).resolves.toHaveLength(1);
+  });
+});
+
+describe('scheduler: Max also comes through RiseUp (2026-12-11)', () => {
+  const withToken = { locked: false, has: () => true, get: (n: string) => ({ kind: 'x', fields: n === 'riseup' ? { token: 'riseup_pat_x' } : { username: 'u', password: 'p' }, updatedAt: '' }) } as unknown as Vault;
+  const okPull = (calls: string[]): SchedulerDeps['riseup'] => async (_db, token, trigger) => {
+    calls.push(`${token}:${trigger}`);
+    return { runId: 1, months: [], stoppedBecause: 'from-reached', stats: { seen: 2, new: 2, updated: 0, completed: 0, voided: 0, annotated: 0 }, accounts: [], balances: 0, apiCalls: 2 };
+  };
+
+  it('runs after a sync that visits Max, even when the Max scraper failed, and its success runs the after-sync hook', async () => {
+    const calls: string[] = [];
+    const s = new Scheduler(db, () => withToken, cfg, { scrape: async () => failed('max'), riseup: okPull(calls), dispatch });
+    let synced = 0;
+    s.onSynced = () => {
+      synced++;
+    };
+    await s.syncNow(['max'], 'scheduled');
+    expect(calls).toEqual(['riseup_pat_x:scheduled']);
+    expect(synced).toBe(1);
+    expect(s.lastRiseup).toMatchObject({ ok: true, new: 2 });
+  });
+
+  it('is skipped for a sync without Max, for a dry run, with a locked vault and without a token', async () => {
+    const calls: string[] = [];
+    const s = new Scheduler(db, () => withToken, cfg, { scrape: async () => failed('max'), riseup: okPull(calls), dispatch });
+    await s.syncNow(['isracard'], 'manual');
+    await s.syncNow(['max'], 'manual', undefined, { dryRun: true });
+    const locked = new Scheduler(db, () => ({ ...withToken, locked: true }) as unknown as Vault, cfg, { scrape: async () => failed('max'), riseup: okPull(calls), dispatch });
+    await locked.syncNow(['max'], 'manual');
+    const noToken = new Scheduler(db, () => vault, cfg, { scrape: async () => failed('max'), riseup: okPull(calls), dispatch });
+    await noToken.syncNow(['max'], 'manual');
+    expect(calls).toEqual([]);
+  });
+
+  it('a failed or crashing pull never fails the sync', async () => {
+    const failing: SchedulerDeps['riseup'] = async () => ({ runId: 1, months: [], stoppedBecause: 'error', stats: { seen: 0, new: 0, updated: 0, completed: 0, voided: 0, annotated: 0 }, accounts: [], balances: 0, apiCalls: 1, error: 'RiseUp token rejected (401)' });
+    const s = new Scheduler(db, () => withToken, cfg, { scrape: async () => failed('max'), riseup: failing, dispatch });
+    await expect(s.syncNow(['max'], 'scheduled')).resolves.toHaveLength(1);
+    expect(s.lastRiseup).toMatchObject({ ok: false, error: expect.stringMatching(/401/) });
+    const crashing = new Scheduler(db, () => withToken, cfg, { scrape: async () => failed('max'), riseup: async () => { throw new Error('boom'); }, dispatch });
+    await expect(crashing.syncNow(['max'], 'scheduled')).resolves.toHaveLength(1);
+    expect(crashing.lastRiseup).toMatchObject({ ok: false, error: 'boom' });
+  });
+
+  it('pulls last and this month, Max only', async () => {
+    const seen: string[] = [];
+    const fetchSpy = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      seen.push(url.searchParams.get('cashflowMonth') ?? url.pathname);
+      return new Response(JSON.stringify({ transactions: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const real = globalThis.fetch;
+    globalThis.fetch = fetchSpy;
+    try {
+      const r = await pullRiseup(db, 'riseup_pat_TESTTESTTESTTESTTESTTEST', 'scheduled', new Date('2027-01-05T10:00:00Z'));
+      expect(r.error).toBeUndefined();
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(seen).toEqual(['2027-01', '2026-12']);
   });
 });

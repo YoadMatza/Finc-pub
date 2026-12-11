@@ -2,7 +2,22 @@
  * 1–2 syncs a day at configured local times, each delayed by a random jitter so the banks
  * never see us at the exact same second. Runs are sequential; one sync at a time.
  */
-import { type Db, INSTITUTIONS, SCRAPED_INSTITUTIONS, type Vault, finishRunError, refreshForecast, runEngine, setNextRun, startRun } from '@finc/core';
+import {
+  type Db,
+  INSTITUTIONS,
+  type RiseupImportResult,
+  RiseupClient,
+  SCRAPED_INSTITUTIONS,
+  type Vault,
+  currentMonth,
+  finishRunError,
+  importRiseup,
+  prevMonth,
+  refreshForecast,
+  runEngine,
+  setNextRun,
+  startRun,
+} from '@finc/core';
 import { Cron } from 'croner';
 import { appOrTelegramOtp, runDispatch, securityAlert, startAlertTicker } from './alerts.js';
 import { type BackupDeps, BackupJob, BackupLockedError, type BackupOutcome } from './backup.js';
@@ -89,9 +104,24 @@ export interface SyncOptions {
   explore?: boolean;
 }
 
+/**
+ * Max through RiseUp (added 2026-12-11): since 2026-12-07 Max puts a CAPTCHA in front of every automated login, so
+ * each sync that visits Max also reads Max's rows from RiseUp's read-only API, which gets them over Israel's open
+ * banking. Last and this cashflow month; the ingest's cross-source matching folds them into the scraper's rows when
+ * both have them. Max only: the other banks still scrape fine, and their RiseUp rows would only be second copies.
+ */
+export const RISEUP_INSTITUTIONS = ['max'];
+
+export function pullRiseup(db: Db, token: string, trigger: 'scheduled' | 'manual', now = new Date()): Promise<RiseupImportResult> {
+  const month = currentMonth(now);
+  return importRiseup(db, new RiseupClient(token), { from: prevMonth(month), to: month, institutions: RISEUP_INSTITUTIONS, trigger });
+}
+
 /** What a sync calls out to; tests replace these with fakes (no browser, no network). */
 export interface SchedulerDeps {
   scrape: typeof runScrape;
+  /** the RiseUp pull for Max that follows the scrapers (pullRiseup) */
+  riseup: typeof pullRiseup;
   dispatch: typeof runDispatch;
   /** seams of the nightly backup (createBackup, the clock, the folder, the alert) */
   backup: Partial<BackupDeps>;
@@ -110,6 +140,8 @@ export class Scheduler {
   private pending = 0;
   private nextJittered: Date | null = null;
   private readonly deps: Omit<SchedulerDeps, 'backup'>;
+  /** The last RiseUp pull's outcome (null until one ran). */
+  lastRiseup: { ok: boolean; at: string; new: number; error?: string } | null = null;
   private nightlyBackup: Cron | null = null;
   private staleCheck: Cron | null = null;
   /** The nightly encrypted backup: one at a time, queued behind syncs (never alongside one). */
@@ -124,7 +156,7 @@ export class Scheduler {
     readonly config: SchedulerConfig,
     deps: Partial<SchedulerDeps> = {},
   ) {
-    this.deps = { scrape: deps.scrape ?? runScrape, dispatch: deps.dispatch ?? runDispatch };
+    this.deps = { scrape: deps.scrape ?? runScrape, riseup: deps.riseup ?? pullRiseup, dispatch: deps.dispatch ?? runDispatch };
     this.backup = new BackupJob(db, getVault, config.timezone, deps.backup ?? {});
   }
 
@@ -390,8 +422,9 @@ export class Scheduler {
       }
     }
     this.lastResults = results;
+    const riseupOk = ids.some((id) => RISEUP_INSTITUTIONS.includes(id)) ? await this.syncRiseup(vault, trigger) : false;
     // Every sync is followed by the truth engine, so links and buckets never lag behind the data (§5).
-    if (results.some((r) => r.success)) {
+    if (riseupOk || results.some((r) => r.success)) {
       try {
         const e = runEngine(this.db);
         log.info({ settlementsUnmatched: e.settlements.unmatched.length, refundsAuto: e.refunds.auto, refundsSuggested: e.refunds.suggest, ms: e.ms }, 'engine: ran after sync');
@@ -405,7 +438,7 @@ export class Scheduler {
     // Alerts go out after every sync (failures included: a failed connection is itself an alert).
     await this.deps.dispatch(this.db, this.getVault(), trigger);
     // the owner's holding rules follow the new holdings (holding-rules.ts); it runs on its own, never failing the sync
-    if (results.some((r) => r.success)) {
+    if (riseupOk || results.some((r) => r.success)) {
       try {
         this.onSynced?.();
       } catch (err) {
@@ -413,6 +446,29 @@ export class Scheduler {
       }
     }
     return results;
+  }
+
+  /**
+   * The RiseUp pull for Max, after the scrapers. Skipped quietly when the vault is locked (the scrapers already
+   * recorded that) or holds no RiseUp token. Never throws: importRiseup records its own failed run (an expired
+   * token shows on the RiseUp connection), and anything else is logged. True when it saved its run.
+   */
+  private async syncRiseup(vault: Vault | null, trigger: 'scheduled' | 'manual'): Promise<boolean> {
+    if (!vault || vault.locked || !vault.has('riseup')) return false;
+    const token = vault.get('riseup')?.fields.token;
+    if (!token) return false;
+    try {
+      const r = await this.deps.riseup(this.db, token, trigger);
+      this.lastRiseup = { ok: !r.error, at: new Date().toISOString(), new: r.stats.new, ...(r.error ? { error: r.error } : {}) };
+      if (r.error) log.warn({ err: r.error }, 'riseup: Max pull failed');
+      else log.info({ months: r.months.length, seen: r.stats.seen, new: r.stats.new, apiCalls: r.apiCalls }, 'riseup: Max pull done');
+      return !r.error;
+    } catch (e) {
+      const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+      this.lastRiseup = { ok: false, at: new Date().toISOString(), new: 0, error: msg };
+      log.error({ err: msg }, 'riseup: Max pull crashed');
+      return false;
+    }
   }
 
   private publishNextRun(): void {

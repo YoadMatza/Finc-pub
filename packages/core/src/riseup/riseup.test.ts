@@ -175,6 +175,21 @@ describe('importRiseup', () => {
     expect(inferInstitution({ source: 'benleumi', sourceType: 'checkingAccount' })).toMatchObject({ institutionId: 'beinleumi', type: 'checking' });
   });
 
+  it('the scheduled Max pull: only Max rows, a fixed range walks through empty months, the run is recorded as scheduled', async () => {
+    const calls: string[] = [];
+    const c = new RiseupClient(TOKEN, { fetchImpl: fakeFetch(route, calls) });
+    const r = await importRiseup(db, c, { to: '2026-11', from: '2026-08', institutions: ['max'], trigger: 'scheduled' });
+    expect(r.error).toBeUndefined();
+    expect(r.stoppedBecause).toBe('from-reached');
+    expect(r.months).toEqual(['2026-11', '2026-10', '2026-09', '2026-08']);
+    expect(calls.some((p) => p.startsWith('/api/external/budget/'))).toBe(false);
+    const accs = db.select().from(account).all();
+    expect(accs.map((a) => a.institutionId)).toEqual(['max']);
+    expect(db.select().from(transactions).all().every((t) => t.accountId === accs[0]!.id)).toBe(true);
+    expect(r.stats.new).toBeGreaterThan(0);
+    expect(db.select().from(syncRun).where(eq(syncRun.id, r.runId)).get()).toMatchObject({ status: 'ok', trigger: 'scheduled' });
+  });
+
   it('treats an empty 200 body as "no data" instead of crashing', async () => {
     const c = new RiseupClient(TOKEN, {
       fetchImpl: fakeFetch((url) => (url.pathname.startsWith('/api/external/budget/') ? { status: 200, body: undefined } : { status: 200, body: { transactions: [] } })),

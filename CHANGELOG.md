@@ -6,6 +6,9 @@ and versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a mi
 ## [Unreleased]
 
 ### Added
+- Max through RiseUp: since Max blocks automated logins with a bot check, every sync that visits Max also reads
+  Max's transactions for last and this month from RiseUp's read-only API when a RiseUp token is in the vault. The
+  Max scraper still runs; rows both have are merged.
 - `finc.sh`, the CLI launcher for Linux and macOS.
 - Getting-started guide (`docs/getting-started.md`), CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, SUPPORT, issue and pull
   request templates, CI (build, typecheck, test) and Dependabot.

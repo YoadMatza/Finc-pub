@@ -14,7 +14,7 @@ security alerts work while the vault is locked).
 | Service | Needed? | Account / key | Stored in | Cost |
 |---|---|---|---|---|
 | Your banks and card companies | **Yes**, at least one | your normal online-banking login | vault: `beinleumi`, `isracard`, `max` | free |
-| RiseUp API | No (history import only) | RiseUp personal access token | vault: `riseup` | your RiseUp subscription |
+| RiseUp API | No (history import; Max's transactions after each sync) | RiseUp personal access token | vault: `riseup` | your RiseUp subscription |
 | OpenAI **or** Anthropic **or** a local model | No (chat, AI categorisation, stock news summary) | API key, or none for a local model | vault: `ai_openai` / `ai_anthropic` | pay per use, cents a day |
 | Telegram Bot API | No, but recommended (alerts, one-time codes) | two bots from @BotFather | vault: `telegram`; `data/alarm-bot.json` | free |
 | Firebase Cloud Messaging (Google) | No (alerts on the phone app) | a free Firebase project; a service-account key | vault: `push_fcm` | free |
@@ -42,15 +42,15 @@ Without any of the optional services finc still syncs your banks, computes every
 | **Sent** | Your login, to your bank only. |
 | **Notes** | Banks sometimes ask for a one-time SMS code; with Telegram set up, the bot asks you and the sync continues. Turn a bank off for scheduled syncs with `finc disable <bank>`. |
 
-## RiseUp (optional, one-time import)
+## RiseUp (optional: history import, and Max's transactions)
 
 | | |
 |---|---|
-| **For** | Importing your full RiseUp history, with its categories, exclusions and notes, when you move to finc. |
+| **For** | Importing your full RiseUp history, with its categories, exclusions and notes, when you move to finc. While the token is in the vault, every sync that visits Max also reads Max's transactions for last and this month from RiseUp (two calls), because Max puts a bot check in front of automated logins; rows the scraper also has are merged into one. |
 | **Host** | `input.riseup.co.il` |
 | **Setup** | Create a personal access token in RiseUp (`riseup_pat_…`), then `finc vault set riseup`, then `finc import riseup`. |
 | **Sent** | The token, in the request header. |
-| **Turn off** | Remove it when done: `finc vault rm riseup`. |
+| **Turn off** | `finc vault rm riseup` (this also stops the Max pull). |
 
 ## AI provider (optional): OpenAI, Anthropic, or a local model
 

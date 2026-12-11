@@ -35,6 +35,10 @@ export interface RiseupImportOptions {
   maxMonths?: number;
   /** Also fetch current balances and 90 days of history (needs balances:read). */
   balances?: boolean;
+  /** Keep only rows of these institutions (e.g. ['max'] for the scheduled Max pull). Default: every row. */
+  institutions?: string[];
+  /** How the run is recorded. Default 'import' (the one-time backfill). */
+  trigger?: 'import' | 'scheduled' | 'manual';
   onMonth?: (month: string, count: number, stats: IngestStats) => void;
 }
 
@@ -97,7 +101,8 @@ export function resolveRiseupAccount(db: Db, sample: RiseupTransaction): { accou
 }
 
 export async function importRiseup(db: Db, client: RiseupClient, o: RiseupImportOptions = {}): Promise<RiseupImportResult> {
-  const runId = startRun(db, { institutionId: 'riseup', source: RISEUP_SOURCE, trigger: 'import' });
+  const runId = startRun(db, { institutionId: 'riseup', source: RISEUP_SOURCE, trigger: o.trigger ?? 'import' });
+  const wanted = o.institutions ? new Set(o.institutions) : null;
   const res: RiseupImportResult = { runId, months: [], stoppedBecause: 'max-months', stats: zero(), accounts: [], balances: 0, apiCalls: 0 };
   const perAccount = new Map<string, { accountId: number; institutionId: string; created: boolean; txns: number }>();
   const maxMonths = o.maxMonths ?? 120;
@@ -106,7 +111,8 @@ export async function importRiseup(db: Db, client: RiseupClient, o: RiseupImport
   try {
     for (let i = 0; i < maxMonths; i++) {
       const txns = await client.transactions(month);
-      if (txns.length === 0) {
+      // With `from` given the caller fixed the range, so an empty month is just a quiet one (the walk back needs no check).
+      if (txns.length === 0 && !o.from) {
         // Empty month: either a quiet month or before RiseUp's earliest record. The budget endpoint tells.
         const b = await client.budget(month);
         if (b === null) {
@@ -118,6 +124,7 @@ export async function importRiseup(db: Db, client: RiseupClient, o: RiseupImport
       const monthStats = zero();
       const groups = new Map<string, RiseupTransaction[]>();
       for (const t of txns) {
+        if (wanted && !wanted.has(inferInstitution(t).institutionId)) continue;
         const k = riseupExternalAccountId(t);
         const g = groups.get(k) ?? [];
         g.push(t);
